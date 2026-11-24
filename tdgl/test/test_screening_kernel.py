@@ -55,3 +55,25 @@ def test_A_induced_numba_non_contiguous_inputs():
         actual,
     )
     assert np.max(np.abs(actual - expected)) <= 1e-14 * np.max(np.abs(expected))
+
+
+def _cuda_available():
+    if screening.cupy is None:
+        return False
+    try:
+        return screening.cupy.cuda.runtime.getDeviceCount() > 0
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _cuda_available(), reason="CuPy with a CUDA device required")
+@pytest.mark.parametrize("n, m", [(1, 1), (300, 255), (300, 257), (1000, 600)])
+def test_A_induced_cupy_matches_numba(n, m):
+    cupy = screening.cupy
+    args = _inputs(n, m, seed=2)
+    expected = np.empty((m, 2))
+    _reference(*args, expected)
+    actual = cupy.empty((m, 2))
+    screening.get_A_induced_cupy(*(cupy.asarray(a) for a in args), actual)
+    actual = cupy.asnumpy(actual)
+    assert np.max(np.abs(actual - expected)) <= 1e-13 * np.max(np.abs(expected))

@@ -5,10 +5,8 @@ from numba.extending import intrinsic
 
 try:
     import cupy  # type: ignore
-    import cupyx  # type: ignore
 except ImportError:
     cupy = None
-    cupyx = None
 
 
 # No reassoc, so each output sums over sites in order, no arcp, so the two
@@ -105,34 +103,91 @@ def get_A_induced_numba(
     )
 
 
-get_A_induced_cupy = None
+_A_INDUCED_CUDA = r"""
+extern "C" __global__ void get_A_induced(
+    const double* __restrict__ w,
+    const double* __restrict__ sites,
+    const double* __restrict__ edge_centers,
+    double* __restrict__ A_induced,
+    const long long n,
+    const long long m
+) {
+    extern __shared__ double tile[];
+    double* tw = tile;
+    double* ts = tile + 2 * blockDim.x;
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    const bool active = i < m;
+    const double x = active ? edge_centers[2 * i] : 0.0;
+    const double y = active ? edge_centers[2 * i + 1] : 0.0;
+    double ax = 0.0;
+    double ay = 0.0;
+    for (long long start = 0; start < n; start += blockDim.x) {
+        const long long j = start + threadIdx.x;
+        if (j < n) {
+            tw[2 * threadIdx.x] = w[2 * j];
+            tw[2 * threadIdx.x + 1] = w[2 * j + 1];
+            ts[2 * threadIdx.x] = sites[2 * j];
+            ts[2 * threadIdx.x + 1] = sites[2 * j + 1];
+        }
+        __syncthreads();
+        const long long count = min((long long)blockDim.x, n - start);
+        if (active) {
+            for (long long jj = 0; jj < count; jj++) {
+                const double dx = x - ts[2 * jj];
+                const double dy = y - ts[2 * jj + 1];
+                const double dr = sqrt(fma(dy, dy, dx * dx));
+                ax += tw[2 * jj] / dr;
+                ay += tw[2 * jj + 1] / dr;
+            }
+        }
+        __syncthreads();
+    }
+    if (active) {
+        A_induced[2 * i] = ax;
+        A_induced[2 * i + 1] = ay;
+    }
+}
+"""
 
+_A_induced_cuda_kernel = None
 if cupy is not None:
+    _A_induced_cuda_kernel = cupy.RawKernel(_A_INDUCED_CUDA, "get_A_induced")
 
-    @cupyx.jit.rawkernel()
-    def get_A_induced_cupy(
-        J_site: cupy.ndarray,
-        site_areas: cupy.ndarray,
-        sites: cupy.ndarray,
-        edge_centers: cupy.ndarray,
-        A_induced: cupy.ndarray,
-    ) -> None:
-        """Calculates the induced vector potential on the mesh edges.
 
-        Args:
-            J_site: The current density on the sites, shape ``(n, )``
-            site_areas: The mesh site areas, shape ``(n, )``
-            sites: The mesh site coordinates, shape ``(n, 2)``
-            edge_centers: The coordinates of the edge centers, shape ``(m, 2)``
-            A_induced: The induced vector potential on the mesh edges,
-                i.e. the output array, shape ``(m, 2)``.
-        """
-        i, k = cupyx.jit.grid(2)
-        if i < edge_centers.shape[0] and k < J_site.shape[1]:
-            tmp = 0.0
-            for j in cupyx.jit.range(sites.shape[0]):
-                dx = edge_centers[i, 0] - sites[j, 0]
-                dy = edge_centers[i, 1] - sites[j, 1]
-                dr = cupy.sqrt(dx * dx + dy * dy)
-                tmp += J_site[j, k] * site_areas[j] / dr
-            A_induced[i, k] = tmp
+def get_A_induced_cupy(
+    J_site: "cupy.ndarray",
+    site_areas: "cupy.ndarray",
+    sites: "cupy.ndarray",
+    edge_centers: "cupy.ndarray",
+    A_induced: "cupy.ndarray",
+    threads_per_block: int = 256,
+) -> None:
+    """Calculates the induced vector potential on the mesh edges.
+
+    Each thread owns one edge and both vector components, and each block
+    stages the sites through shared memory.
+
+    Args:
+        J_site: The current density on the sites, shape ``(n, 2)``
+        site_areas: The mesh site areas, shape ``(n, )``
+        sites: The mesh site coordinates, shape ``(n, 2)``
+        edge_centers: The coordinates of the edge centers, shape ``(m, 2)``
+        A_induced: The induced vector potential on the mesh edges,
+            i.e. the output array, shape ``(m, 2)``.
+        threads_per_block: The number of threads per CUDA block.
+    """
+    n = sites.shape[0]
+    m = edge_centers.shape[0]
+    if m == 0:
+        return
+    w = cupy.ascontiguousarray(J_site * site_areas[:, None], dtype=cupy.float64)
+    sites = cupy.ascontiguousarray(sites, dtype=cupy.float64)
+    edge_centers = cupy.ascontiguousarray(edge_centers, dtype=cupy.float64)
+    assert A_induced.flags.c_contiguous and A_induced.dtype == cupy.float64
+    num_blocks = (m + threads_per_block - 1) // threads_per_block
+    _A_induced_cuda_kernel(
+        (num_blocks,),
+        (threads_per_block,),
+        (w, sites, edge_centers, A_induced, np.int64(n), np.int64(m)),
+        shared_mem=4 * threads_per_block * 8,
+    )

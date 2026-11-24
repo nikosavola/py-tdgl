@@ -1,7 +1,6 @@
 import inspect
 import itertools
 import logging
-import math
 import numbers
 import os
 from datetime import datetime
@@ -672,13 +671,7 @@ class TDGLSolver:
         sites = self.sites
         edge_centers = self.edge_centers
         if use_cupy:
-            threads_per_block = 512
-            num_blocks = math.ceil(self.num_edges / threads_per_block)
-            get_A_induced_cupy(
-                (num_blocks,),
-                (threads_per_block, 2),
-                (J_site, areas, sites, edge_centers, self.new_A_induced),
-            )
+            get_A_induced_cupy(J_site, areas, sites, edge_centers, self.new_A_induced)
         else:
             get_A_induced_numba(J_site, areas, sites, edge_centers, self.new_A_induced)
         new_A_induced = self.new_A_induced
