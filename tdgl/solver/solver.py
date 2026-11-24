@@ -671,7 +671,14 @@ class TDGLSolver:
         sites = self.sites
         edge_centers = self.edge_centers
         if use_cupy:
-            get_A_induced_cupy(J_site, areas, sites, edge_centers, self.new_A_induced)
+            get_A_induced_cupy(
+                J_site,
+                areas,
+                sites,
+                edge_centers,
+                self.new_A_induced,
+                precision=options.screening_precision,
+            )
         else:
             get_A_induced_numba(J_site, areas, sites, edge_centers, self.new_A_induced)
         new_A_induced = self.new_A_induced

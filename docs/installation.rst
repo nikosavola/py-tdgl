@@ -156,6 +156,11 @@ Due to overheads related to transferring data between the CPU and GPU, it is exp
 a significant speedup only for models with relatively large meshes and/or models that include `screening <notebooks/screening.ipynb>`_.
 Please open a `GitHub issue <https://github.com/loganbvh/py-tdgl/issues>`_ if you have any problems using ``tdgl`` with ``cupy``.
 
+With screening, most of the GPU time goes to the induced vector potential sum, which runs in FP64 by default.
+Consumer GPUs have a low FP64 rate, so on those cards set ``tdgl.SolverOptions.screening_precision = "df64"``.
+This runs the sum in double-float arithmetic on the FP32 units, which keeps the error near 1e-13 of the largest
+value and is many times faster.
+
 .. note::
 
   Note that ``cupy`` support for AMD GPUs is `currently experimental <https://docs.cupy.dev/en/stable/install.html#using-cupy-on-amd-gpu-experimental>`_.

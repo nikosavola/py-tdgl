@@ -66,6 +66,10 @@ class SolverOptions:
             step.
         screening_step_size: Step size :math:`\\alpha` for Polyak's method.
         screening_step_drag: Drag parameter :math:`\\beta` for Polyak's method.
+        screening_precision: Arithmetic of the induced vector potential sum on the GPU. ``"float64"`` (the
+            default) or ``"df64"``, which carries each FP64 value as a pair of floats. ``"df64"`` keeps the error
+            near 1e-13 of max :math:`|\\mathbf{A}_\\mathrm{induced}|` and is meant for GPUs with a low FP64
+            rate, such as consumer cards, where it is many times faster. Requires ``gpu=True``.
         fused_kernels: Use the fused numba kernels for the CPU time step instead of NumPy and SciPy products.
             Ignored with ``gpu=True``.
         implicit_laplacian: Treat the covariant Laplacian in the psi update implicitly (linearly implicit Euler,
@@ -102,6 +106,7 @@ class SolverOptions:
     screening_tolerance: float = 1e-3
     screening_step_size: float = 0.1
     screening_step_drag: float = 0.5
+    screening_precision: str = "float64"
     fused_kernels: bool = True
     implicit_laplacian: bool = False
     implicit_rtol: float = 1e-10
@@ -140,6 +145,14 @@ class SolverOptions:
                 "screening_tolerance must be in > 0"
                 f" (got {self.screening_tolerance})."
             )
+
+        if self.screening_precision not in ("float64", "df64"):
+            raise SolverOptionsError(
+                "screening_precision must be 'float64' or 'df64'"
+                f" (got {self.screening_precision!r})."
+            )
+        if self.screening_precision == "df64" and not self.gpu:
+            raise SolverOptionsError("screening_precision='df64' requires gpu=True.")
 
         if self.implicit_laplacian and (self.gpu or not self.fused_kernels):
             raise SolverOptionsError(

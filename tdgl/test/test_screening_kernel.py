@@ -2,7 +2,9 @@ import numba
 import numpy as np
 import pytest
 
+import tdgl
 from tdgl.solver import screening
+from tdgl.solver.options import SolverOptionsError
 
 
 @numba.njit(fastmath=True, parallel=True)
@@ -77,3 +79,26 @@ def test_A_induced_cupy_matches_numba(n, m):
     screening.get_A_induced_cupy(*(cupy.asarray(a) for a in args), actual)
     actual = cupy.asnumpy(actual)
     assert np.max(np.abs(actual - expected)) <= 1e-13 * np.max(np.abs(expected))
+
+
+# n = 3000 cuts the sites into chunks, m = 257 leaves a partial block.
+@pytest.mark.skipif(not _cuda_available(), reason="CuPy with a CUDA device required")
+@pytest.mark.parametrize("n, m", [(1, 1), (300, 257), (3000, 600)])
+def test_A_induced_cupy_df64_matches_numba(n, m):
+    cupy = screening.cupy
+    args = _inputs(n, m, seed=3)
+    expected = np.empty((m, 2))
+    _reference(*args, expected)
+    actual = cupy.empty((m, 2))
+    screening.get_A_induced_cupy(
+        *(cupy.asarray(a) for a in args), actual, precision="df64"
+    )
+    actual = cupy.asnumpy(actual)
+    assert np.max(np.abs(actual - expected)) <= 1e-12 * np.max(np.abs(expected))
+
+
+def test_screening_precision_options():
+    with pytest.raises(SolverOptionsError, match="screening_precision must be"):
+        tdgl.SolverOptions(solve_time=1, screening_precision="float32").validate()
+    with pytest.raises(SolverOptionsError, match="requires gpu=True"):
+        tdgl.SolverOptions(solve_time=1, screening_precision="df64").validate()
