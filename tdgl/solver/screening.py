@@ -135,9 +135,10 @@ extern "C" __global__ void get_A_induced(
             for (long long jj = 0; jj < count; jj++) {
                 const double dx = x - ts[2 * jj];
                 const double dy = y - ts[2 * jj + 1];
-                const double dr = sqrt(fma(dy, dy, dx * dx));
-                ax += tw[2 * jj] / dr;
-                ay += tw[2 * jj + 1] / dr;
+                // One rsqrt and two fma cost less than sqrt and two divides.
+                const double inv = rsqrt(fma(dy, dy, dx * dx));
+                ax = fma(tw[2 * jj], inv, ax);
+                ay = fma(tw[2 * jj + 1], inv, ay);
             }
         }
         __syncthreads();
